@@ -8,7 +8,7 @@ public class HelloController {
 
     @GetMapping("/healthz")
     public String health() {
-        return "ok";
+        return "ok ci/cd test";
     }
 
     @GetMapping("/hello")
