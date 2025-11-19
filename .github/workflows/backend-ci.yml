@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 env:
-  AWS_REGION: ap-northeast-2           # 사용 중인 리전으로 변경
+  AWS_REGION: ap-northeast-2           # 사용 중인 리전
   ECR_REPOSITORY: ipiece-backend-test  # ECR 레포 이름
 
 jobs:
@@ -34,7 +34,7 @@ jobs:
       - name: Run tests
         run: mvn -B test
 
-      # 여기까지는 순수 CI, 여기서부터 AWS/ECR
+      # ==== 여기서부터 AWS / ECR ====
 
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
@@ -57,3 +57,35 @@ jobs:
           docker tag $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG $ECR_REGISTRY/$ECR_REPOSITORY:latest
           docker push $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
           docker push $ECR_REGISTRY/$ECR_REPOSITORY:latest
+
+      # ==== 여기서부터 GitOps: 매니페스트 레포 이미지 태그 업데이트 ====
+
+      - name: Update manifests repo with new image tag
+        env:
+          GIT_TOKEN: ${{ secrets.MANIFESTS_REPO_TOKEN }}   # ipiece-backend-test 레포에 만든 PAT 시크릿
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          git config --global user.email "ci@ipiece.local"
+          git config --global user.name "ipiece-ci"
+
+          # 매니페스트 레포 클론
+          git clone https://x-access-token:${GIT_TOKEN}@github.com/kohtaewoo/ipiece-manifests-test.git
+
+          cd ipiece-manifests-test/backend
+
+          echo "Before change:"
+          grep "image:" deployment.yaml || true
+
+          # deployment.yaml 안 image 라인 태그를 이번 커밋 SHA로 교체
+          sed -i "s#image: 235625001959.dkr.ecr.ap-northeast-2.amazonaws.com/ipiece-backend-test:.*#image: 235625001959.dkr.ecr.ap-northeast-2.amazonaws.com/ipiece-backend-test:${IMAGE_TAG}#" deployment.yaml
+
+          echo "After change:"
+          grep "image:" deployment.yaml || true
+
+          # 변경 사항 있으면 커밋 & 푸시
+          if git diff --quiet; then
+            echo "No changes to commit in manifests repo."
+          else
+            git commit -am "chore: update backend image to ${IMAGE_TAG}"
+            git push
+          fi
